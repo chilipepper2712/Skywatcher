@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sky Map điều phối drone</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: phòng điều phối, bình tĩnh, chính xác, không trang trí.
+   IDEA: tấm bản đồ khảo sát bay (survey chart) có lề chú giải như bảng điều khiển.
+   PICTURE: bản đồ HCMC vẽ từ OSM chiếm toàn bộ màn hình, drone và lộ trình sống trên đó.
+   COLOUR and TYPE: đất #fbfbf2, sông #bfe3ee, đường nâu, mực #13242e, lộ trình magenta; Overpass.
+   LAYOUT: bản đồ tràn, panel lề trái như chú giải bản đồ; dưới 900px panel xuống dưới. */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfbf2,#0d1c24);--panel:light-dark(#ffffff,#112631);--ink:light-dark(#13242e,#e4eef2);--mute:light-dark(#5d6b72,#8ea3ad);
+--line:light-dark(#dfe2d8,#22404f);--sea:light-dark(#bfe3ee,#123a4c);--land:light-dark(#fbfbf2,#0d1c24);
+--r1:light-dark(#b8692e,#a3683c);--r2:light-dark(#d9b89a,#4b5d66);--r3:light-dark(#e6dccd,#2c434f);--park:light-dark(#dcecc8,#14342a);
+--route:light-dark(#d6127e,#ff4fae);--bad:light-dark(#c8102e,#ff5a6e);--warn:light-dark(#c77700,#ffb340);--ok:light-dark(#1f7a4d,#4fd08f);
+--chip:light-dark(#f1f2ea,#18323f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Overpass,system-ui,sans-serif;overflow:hidden;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--route);outline-offset:2px}
+.app{display:grid;grid-template-rows:auto 1fr;height:100vh;height:100dvh}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{font-weight:800;font-size:18px;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+.brand svg{width:26px;height:26px}
+.kpis{display:flex;gap:18px;flex-wrap:wrap}
+.kpi{display:flex;flex-direction:column;line-height:1.15}
+.kpi b{font-size:20px;font-weight:800}.kpi span{font-size:12px;color:var(--mute)}
+.kpi.alert b{color:var(--bad)}
+.sim{margin-left:auto;display:flex;align-items:center;gap:8px}
+.clock{font-weight:800;font-size:18px;min-width:84px;text-align:right}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:none;padding:6px 10px;min-height:36px;font-size:13px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+main{display:grid;grid-template-columns:380px minmax(0,1fr);min-height:0}
+aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--panel)}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;background:none;padding:10px 4px;min-height:44px;font-weight:600;font-size:14px;color:var(--mute);border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--route)}
+.badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--chip);font-size:12px;margin-left:4px}
+.badge.hot{background:var(--bad);color:#fff}
+.pane{flex:1;overflow:auto;padding:12px 14px;display:none}
+.pane.on{display:block}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:7px 12px;min-height:38px;font-weight:600;font-size:14px}
+.btn.pri{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.btn.mag{background:var(--route);color:#fff;border-color:var(--route)}
+.btn.sm{min-height:30px;padding:3px 9px;font-size:13px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{border:1px solid var(--line);background:none;border-radius:16px;padding:3px 11px;min-height:32px;font-size:13px}
+.chips button[aria-pressed=true]{background:var(--chip);border-color:var(--ink)}
+.tog{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute)}
+.tog input{width:18px;height:18px;accent-color:var(--route)}
+.list{display:flex;flex-direction:column;gap:6px}
+.row{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--panel);cursor:pointer;text-align:left;width:100%}
+.row:hover{border-color:var(--mute)}
+.row.sel{border-color:var(--route);box-shadow:0 0 0 1px var(--route)}
+.row .t{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.row .s{font-size:13px;color:var(--mute);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.st{font-size:12px;font-weight:600;padding:1px 8px;border-radius:10px;background:var(--chip);white-space:nowrap}
+.st.fly{background:var(--route);color:#fff}.st.ok{color:var(--ok)}.st.bad{background:var(--bad);color:#fff}.st.wait{color:var(--warn)}
+.batt{height:6px;border-radius:3px;background:var(--chip);overflow:hidden;margin-top:6px}
+.batt i{display:block;height:100%;background:var(--ok)}
+.batt i.low{background:var(--warn)}.batt i.crit{background:var(--bad)}
+.al{border-left:4px solid var(--warn);cursor:default}.al.crit{border-left-color:var(--bad)}.al.info{border-left-color:var(--line)}.al.done{opacity:.6}
+.form{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;display:grid;gap:9px;background:var(--chip)}
+.form label{display:grid;gap:3px;font-size:13px;color:var(--mute)}
+.form input,.form select{font-size:16px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);min-height:40px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.plan{font-size:13px;border-top:1px solid var(--line);padding-top:8px}
+.plan b{font-size:15px}
+.err{color:var(--bad);font-size:13px}
+#detail{border-top:1px solid var(--line);padding:12px 14px;max-height:46%;overflow:auto;display:none;background:var(--panel)}
+#detail.on{display:block}
+#detail h3{margin:0 0 6px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.tele{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+.tele div{background:var(--chip);border-radius:8px;padding:6px 8px;line-height:1.15}
+.tele b{display:block;font-size:17px}.tele span{font-size:11.5px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:600}
+.small{font-size:12.5px;color:var(--mute)}
+.mapwrap{position:relative;min-height:0}
+#map{position:absolute;inset:0;background:var(--land)}
+.leaflet-container{background:var(--land);font:inherit}
+.legend{position:absolute;left:12px;bottom:26px;z-index:500;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;box-shadow:0 2px 10px #0002;max-width:250px}
+.legend h4{margin:0 0 6px;font-size:13px}
+.legend label{display:flex;align-items:center;gap:7px;min-height:26px;cursor:pointer}
+.legend input{width:16px;height:16px;accent-color:var(--route)}
+.sw{width:16px;height:12px;border-radius:3px;flex:none}
+.tools{position:absolute;right:12px;top:12px;z-index:500;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+.tools .btn{box-shadow:0 2px 10px #0002}
+.tools .btn[aria-pressed=true]{background:var(--bad);color:#fff;border-color:var(--bad)}
+.hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:600;background:var(--ink);color:var(--panel);padding:8px 14px;border-radius:8px;font-size:14px;display:none}
+.hint.on{display:block}
+.demo{position:absolute;right:12px;bottom:26px;z-index:500;background:var(--panel);border:1px solid var(--warn);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:12.5px;max-width:330px}
+.toasts{position:absolute;right:12px;top:110px;z-index:700;display:flex;flex-direction:column;gap:6px;width:310px;max-width:calc(100% - 24px)}
+.toast{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:8px 10px;font-size:13px;box-shadow:0 4px 14px #0003}
+.toast.crit{border-left-color:var(--bad)}
+.dr{width:30px;height:30px;margin:-15px 0 0 -15px;position:relative}
+.dr svg{width:30px;height:30px;transition:none}
+.dr em{position:absolute;left:24px;top:-6px;font:600 11px Overpass,sans-serif;font-style:normal;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:0 4px;white-space:nowrap}
+.hub{width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:6px;background:var(--ink);color:var(--panel);display:grid;place-items:center;font:800 11px Overpass,sans-serif;border:2px solid var(--panel)}
+.dl{font:800 13px Overpass,sans-serif;color:var(--mute);white-space:nowrap;text-shadow:0 0 3px var(--land),0 0 3px var(--land);transform:translate(-50%,-50%);opacity:.8}
+.pin{width:18px;height:18px;margin:-18px 0 0 -9px}
+.leaflet-tooltip{font:13px/1.35 Overpass,sans-serif}
+.leaflet-control-attribution{font-size:11px}
+@media(max-width:900px){body{overflow:auto}.app{height:auto}main{grid-template-columns:minmax(0,1fr);grid-template-rows:62vh auto}.mapwrap{order:-1}aside{border-right:0;max-height:none}.pane{max-height:none}.sim{margin-left:0}.legend{bottom:20px;max-width:190px;padding:7px 9px}.demo{display:none}.toasts{top:60px}}
+@media(max-width:600px){.kpis{gap:12px}.kpi b{font-size:17px}header{padding:8px 10px}.legend .opt{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3.5"/><circle cx="20" cy="6" r="3.5"/><circle cx="6" cy="20" r="3.5"/><circle cx="20" cy="20" r="3.5"/><path d="M8.5 8.5l9 9M17.5 8.5l-9 9"/></g></svg>Sky Map <span style="font-weight:400;color:var(--mute)">Điều phối drone TP.HCM</span></div>
+  <div class="kpis">
+    <div class="kpi"><b id="kFly">0</b><span>đang bay</span></div>
+    <div class="kpi"><b id="kWait">0</b><span>đơn chờ</span></div>
+    <div class="kpi"><b id="kDone">0</b><span>đã giao</span></div>
+    <div class="kpi alert"><b id="kAlert">0</b><span>cảnh báo mở</span></div>
+  </div>
+  <div class="sim">
+    <span class="clock" id="clock">--:--:--</span>
+    <div class="seg" role="group" aria-label="Tốc độ mô phỏng">
+      <button data-sp="0" aria-pressed="false" title="Tạm dừng">Dừng</button>
+      <button data-sp="1" aria-pressed="false">1×</button>
+      <button data-sp="5" aria-pressed="true">5×</button>
+      <button data-sp="20" aria-pressed="false">20×</button>
+    </div>
+  </div>
+</header>
+<main>
+<aside>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="orders" aria-selected="true">Đơn hàng<span class="badge" id="bOrders">0</span></button>
+    <button role="tab" data-tab="fleet" aria-selected="false">Đội drone<span class="badge" id="bFleet">0</span></button>
+    <button role="tab" data-tab="alerts" aria-selected="false">Cảnh báo<span class="badge" id="bAlerts">0</span></button>
+    <button role="tab" data-tab="zones" aria-selected="false">Vùng bay</button>
+  </div>
+  <section class="pane on" id="p-orders">
+    <div class="bar">
+      <button class="btn pri" id="newOrder">+ Đơn mới</button>
+      <label class="tog"><input type="checkbox" id="autoAssign" checked> Tự phân công</label>
+      <label class="tog"><input type="checkbox" id="autoGen" checked> Đơn mô phỏng tự đến</label>
+    </div>
+    <form class="form" id="orderForm" hidden>
+      <label>Khách hàng<input id="fClient" value="Nhà thuốc Minh Tâm" required></label>
+      <div class="two">
+        <label>Hub xuất phát<select id="fHub"></select></label>
+        <label>Ưu tiên<select id="fPri"><option value="0">Thường</option><option value="1">Gấp</option><option value="2">Y tế</option></select></label>
+      </div>
+      <div class="two">
+        <label>Khối lượng (kg)<input id="fKg" type="number" min="0.1" max="8" step="0.1" value="1.5"></label>
+        <label>Điểm giao<input id="fDest" readonly placeholder="Bấm trên bản đồ"></label>
+      </div>
+      <div class="bar" style="margin:0"><button type="button" class="btn" id="pickDest">Chọn điểm giao trên bản đồ</button></div>
+      <div class="plan" id="fPlan"></div>
+      <div class="bar" style="margin:0">
+        <button type="submit" class="btn mag" id="fSubmit" disabled>Tạo đơn</button>
+        <button type="button" class="btn" id="fCancel">Huỷ</button>
+      </div>
+    </form>
+    <div class="chips" id="oFilter" style="margin-bottom:10px">
+      <button data-f="all" aria-pressed="true">Tất cả</button><button data-f="wait" aria-pressed="false">Chờ</button><button data-f="fly" aria-pressed="false">Đang giao</button><button data-f="done" aria-pressed="false">Hoàn tất</button>
+    </div>
+    <div class="list" id="orderList"></div>
+  </section>
+  <section class="pane" id="p-fleet"><div class="list" id="fleetList"></div></section>
+  <section class="pane" id="p-alerts">
+    <div class="bar"><button class="btn sm" id="ackAll">Đánh dấu tất cả đã xử lý</button></div>
+    <div class="list" id="alertList"></div>
+  </section>
+  <section class="pane" id="p-zones">
+    <div class="bar">
+      <label class="tog"><input type="checkbox" id="autoReroute" checked> Tự tái định tuyến khi có vùng cấm mới</label>
+    </div>
+    <div class="bar">
+      <label class="tog">Độ cao bay chuẩn
+        <select id="cruise" class="btn sm"><option>60</option><option>80</option><option selected>100</option><option>120</option></select> m</label>
+      <button class="btn sm" id="copyZones">Copy GeoJSON vùng bay</button>
+    </div>
+    <p class="small">Dữ liệu vùng cấm và hạn chế dưới đây là <b>giả lập để demo</b>, tự khoanh theo vị trí công khai, không phải dữ liệu chính thức của Cục Hàng không hay Bộ Quốc phòng. Trần độ cao mặc định toàn vùng 120 m.</p>
+    <div class="list" id="zoneList"></div>
+  </section>
+  <div id="detail"></div>
+</aside>
+<div class="mapwrap">
+  <div id="map" role="application" aria-label="Bản đồ điều phối drone"></div>
+  <div class="hint" id="hint"></div>
+  <div class="tools"><button class="btn" id="tfrBtn" aria-pressed="false">Vùng cấm tạm thời</button></div>
+  <div class="toasts" id="toasts"></div>
+  <div class="legend">
+    <h4>Lớp bản đồ</h4>
+    <label><input type="checkbox" data-l="P" checked><span class="sw" style="background:var(--bad);opacity:.6"></span>Vùng cấm bay</label>
+    <label><input type="checkbox" data-l="R" checked><span class="sw" style="background:var(--warn);opacity:.55"></span>Vùng hạn chế (trần độ cao)</label>
+    <label class="opt"><input type="checkbox" data-l="svc" checked><span class="sw" style="border:2px dashed var(--ink)"></span>Vùng phục vụ</label>
+    <label><input type="checkbox" data-l="routes" checked><span class="sw" style="background:var(--route)"></span>Lộ trình</label>
+    <label class="opt"><input type="checkbox" data-l="trails" checked><span class="sw" style="background:var(--ink);opacity:.5"></span>Vết bay</label>
+    <div class="small opt" style="margin-top:4px">Mặt sông được ưu tiên làm hành lang bay.</div>
+  </div>
+  <div class="demo"><b>Dữ liệu demo.</b> Vùng cấm, hub, đơn và drone đều giả lập. Không dùng cho bay thật.</div>
+</div>
+</main>
+</div>
+<div id="loading" style="position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:2000;font-weight:600">Đang tải bản đồ nền…</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
